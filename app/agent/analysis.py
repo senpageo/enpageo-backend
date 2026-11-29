@@ -41,6 +41,13 @@ PERIOD_EXPR = (
     + " ELSE 'unbekannt' END"
 )
 
+# Denkmalkarte (tools/denkmal/load_denkmale.py): Baudenkmal vor Flaechendenkmalen, sonst nicht in der Karte
+MONUMENT_EXPR = ("CASE WHEN bm.is_baudenkmal THEN 'Baudenkmal' "
+                 "WHEN bm.types LIKE '%Gesamtanlage%' THEN 'Teil einer Gesamtanlage' "
+                 "WHEN bm.types LIKE '%Ensemble%' THEN 'Teil eines Ensembles' "
+                 "WHEN bm.types LIKE '%Gartendenkmal%' THEN 'in einem Gartendenkmal' "
+                 "WHEN bm.types IS NOT NULL THEN 'Bodendenkmal' ELSE 'nicht in der Denkmalkarte' END")
+
 GROUPS = {
     "usage_type": ('pb."PrimaryUsageZoneType"', field("usage_type", "nominal", "Nutzungsart")),
     "building_function": ("kg.gfk_name", field("building_function", "nominal", "Gebäudefunktion (ALKIS)")),
@@ -49,6 +56,7 @@ GROUPS = {
     "construction_period": (PERIOD_EXPR, field("construction_period", "ordinal", "Baualtersklasse")),
     "postcode": ("e.postcode::text", field("postcode", "nominal", "Postleitzahl")),
     "planning_area": ("b.mostly_in_pca::text", field("planning_area", "nominal", "Planungsraum (Nr.)")),
+    "monument": (MONUMENT_EXPR, field("monument", "nominal", "Denkmalschutz")),
 }
 # groups that can be drawn as areas on the map: key -> SQL returning (key, geom 25833)
 GROUP_GEOMS = {
@@ -380,19 +388,55 @@ COLOR_METRICS = {
     "u_window": ("env.u_window", "U-Wert Fenster (typisch)", "W/(m²K)", "warm", ["envelope_nais"]),
     "pet_14h": ("bcl.pet14h", "Wärmebelastung am Tag (PET 14 Uhr)", "°C", "warm", ["climate_model"]),
     "t_air_04h": ("bcl.t2m04h", "Lufttemperatur nachts (4 Uhr)", "°C", "warm", ["climate_model"]),
+    "heated_area": ('pb."Heated area"', "beheizte Fläche", "m²", "cool", ["building_params"]),
+    "gross_floor_area": ("kh.bgf_m2", "Bruttogrundfläche", "m²", "cool", ["kww_heat"]),
+    "year_built": (_YEAR, "Baujahr", "", "cool", ["building_params"]),
+    "storeys": ("kh.storeys", "Geschosse", "", "cool", ["kww_heat"]),
+}
+
+# categories: metric -> (SQL value per building, label, sources). Coloured with a fixed palette, plus counts per category.
+COLOR_CATEGORIES = {
+    "construction_period": (PERIOD_EXPR, "Baualtersklasse", ["building_params"]),
+    "building_function": ("kg.gfk_name", "Gebäudefunktion (ALKIS)", ["kww_heat"]),
+    "usage_type": ('pb."PrimaryUsageZoneType"', "Nutzungsart", ["building_params"]),
+    "plot_owner": (OWNER_EXPR, "Grundstückseigentum", ["state_property"]),
+    "monument": (MONUMENT_EXPR, "Denkmalschutz", ["monuments"]),
 }
 
 COLOR_BUILDINGS_SCHEMA = {
     "type": "object",
     "properties": {
-        "metric": {"type": "string", "enum": list(COLOR_METRICS),
+        "metric": {"type": "string", "enum": list(COLOR_METRICS) + list(COLOR_CATEGORIES),
                    "description": "Value the buildings are coloured by ('färbe die Gebäude nach ...', 'wie ist ... "
-                                  "verteilt', 'zeige das PV-Potenzial im Gebiet')."},
+                                  "verteilt', 'zeige das PV-Potenzial im Gebiet'). Numbers get a colour scale; "
+                                  "construction_period, building_function, usage_type, plot_owner and monument "
+                                  "(Denkmalschutz) are categories with one colour each."},
         **cooling.SCENARIO_PROPS,
         **_FILTER_PROPS,
     },
     "required": ["metric"],
 }
+
+CHILLER_COLOR_METRICS = {
+    # metric -> (SQL value, label, unit)
+    "capacity_kw": ("c.capacity_kw", "Kälteleistung (KIT-Schätzung)", "kW"),
+    "fans": ("c.fans", "Zahl der erkannten Lüfter", "Stück"),
+    "shape_area": ("c.shape_area", "Grundfläche der Anlage", "m²"),
+    "chiller_class": ("c.class", "Art der Anlage", ""),
+}
+
+COLOR_CHILLERS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "metric": {"type": "string", "enum": list(CHILLER_COLOR_METRICS),
+                   "description": "capacity_kw (estimated cooling capacity), fans (detected fans), shape_area "
+                                  "(footprint), chiller_class (kind: air-cooled, cooling tower, hybrid)."},
+        "districts": _FILTER_PROPS["districts"],
+        "scope": _FILTER_PROPS["scope"],
+    },
+    "required": ["metric"],
+}
+
 
 BUILDING_SCENARIO_SCHEMA = {
     "type": "object",
@@ -566,7 +610,9 @@ TOOLS = [
         "description": (
             "Colour every building in the area by a value on the map (choropleth with legend): cooling demand, "
             "specific cooling demand, required capacity, consumption of detected chillers, chiller electricity, "
-            "specific heating demand, KWW heat demand, rooftop PV potential. Use for 'färbe die Gebäude nach ...', "
+            "specific heating demand, KWW heat demand, rooftop PV potential, heated area, gross floor area, year built, "
+            "storeys, U-values, heat stress, or by a category: construction period, building function, usage type, "
+            "plot ownership, heritage protection. Use for 'färbe die Gebäude nach ...', "
             "'wie ist der Kühlbedarf im Gebiet verteilt', 'zeige das PV-Potenzial im Gebiet'."
         ),
         "input_schema": COLOR_BUILDINGS_SCHEMA,
@@ -622,11 +668,19 @@ TOOLS = [
         "input_schema": LINE_DENSITY_SCHEMA,
     },
     {
+        "name": "color_chillers",
+        "description": (
+            "Show all detected rooftop chillers of the area on the map, coloured by estimated cooling capacity, number "
+            "of fans, footprint or kind (air-cooled, cooling tower, hybrid). Use for 'färbe die Kälteanlagen nach ...'."
+        ),
+        "input_schema": COLOR_CHILLERS_SCHEMA,
+    },
+    {
         "name": "aggregate_chillers",
         "description": (
             "Count rooftop cooling equipment detected from aerial imagery, or the buildings carrying it, optionally "
             "per district or class. Use for 'wie viele Kühltürme / Gebäude mit Kälteanlage'. To show them on the map "
-            "use find_chillers. Capacity per unit is not available."
+            "use find_chillers, to colour them color_chillers."
         ),
         "input_schema": AGGREGATE_CHILLERS_SCHEMA,
     },
@@ -1121,6 +1175,9 @@ def color_buildings(db: Session, bbox: str | None, polygon: dict | None = None, 
                     postcodes: list[str] | None = None, usage_zone_type: str | None = None,
                     min_year_built: int | None = None, max_year_built: int | None = None,
                     building_function: str | None = None, process_heat: bool | None = None, **extra) -> dict:
+    if metric in COLOR_CATEGORIES:
+        return _color_buildings_by_category(db, bbox, polygon, metric, districts, scope, postcodes, usage_zone_type,
+                                            min_year_built, max_year_built, building_function, process_heat, **extra)
     if metric not in COLOR_METRICS:
         return {"error": f"unknown metric {metric}"}
     expr, label, unit, ramp, sources = COLOR_METRICS[metric]
@@ -1159,6 +1216,100 @@ def color_buildings(db: Session, bbox: str | None, polygon: dict | None = None, 
     return {"layer": f"building_values_{ramp}", "geojson": {"type": "FeatureCollection", "features": features},
             "frame": fr, "summary_for_llm": {"buildings": len(rows), "metric": label, "unit": unit, "median": q(0.5),
                                              "p10": q(0.1), "p90": q(0.9), "highest": top[:5], "notes": notes}}
+
+
+def _color_buildings_by_category(db: Session, bbox, polygon, metric, districts, scope, postcodes, usage_zone_type,
+                                 min_year_built, max_year_built, building_function, process_heat, **extra) -> dict:
+    """Every building of the area coloured by a category; the frame counts the buildings per category."""
+    expr, label, sources = COLOR_CATEGORIES[metric]
+    params: dict = {"cap": 40000}
+    join, where_area = _area_sql(params, bbox, polygon, districts, scope, False, postcodes)
+    where_filter = _filter_sql(params, usage_zone_type, min_year_built, max_year_built, db, building_function,
+                               process_heat, **extra)
+    rows = db.execute(text(f"""
+        SELECT b.uuid, COALESCE(({expr})::text, 'unbekannt') AS v
+        {_BASE} {join}
+        WHERE 1=1 {where_area} {where_filter}
+        LIMIT :cap"""), params).all()
+    counts: dict = {}
+    for r in rows:
+        counts[r.v] = counts.get(r.v, 0) + 1
+    order = [p[0] for p in PERIODS] + ["unbekannt"] if metric == "construction_period" else \
+        [k for k, _ in sorted(counts.items(), key=lambda kv: -kv[1])]
+    out = [{metric: k, "building_count": counts[k]} for k in order if k in counts]
+    features = [{"type": "Feature", "geometry": None, "properties": {"bldg_uuid": r.uuid, "value": r.v}} for r in rows]
+    notes = [f"{len(rows)} Gebäude eingefärbt" + (" (Obergrenze erreicht)" if len(rows) == params["cap"] else "") + "."]
+    if metric == "monument":
+        notes.append("Denkmalkarte Berlin: ein Gebäude zählt, wenn mindestens die Hälfte seiner Grundfläche in einer "
+                      "Denkmalfläche liegt.")
+    fr = frame("aggregate", [field(metric, "ordinal" if metric == "construction_period" else "nominal", label),
+                             field("building_count", "quantitative", "Anzahl Gebäude", "Gebäude")],
+               out, ["footprints", *sources], total=len(out),
+               query={"metric": metric, "districts": districts, "scope": scope, **extra}, notes=notes)
+    return {"layer": "building_values_cool",
+            "geojson": {"type": "FeatureCollection", "features": features, "color_by": {"label": label}},
+            "frame": fr, "summary_for_llm": {"buildings": len(rows), "metric": label, "per_category": out[:15],
+                                             "notes": notes}}
+
+
+def color_chillers(db: Session, bbox: str | None, polygon: dict | None = None, *, metric: str = "capacity_kw",
+                   districts: list[str] | None = None, scope: str | None = None, **_) -> dict:
+    """All detected chillers of the area on the map, coloured by a value or by their kind."""
+    from .tools import CHILLER_CLASS_LABEL, CHILLER_CAPACITY_NOTE, district_condition, _build_search_geom_expr
+    if metric not in CHILLER_COLOR_METRICS:
+        return {"error": f"unknown metric {metric}"}
+    expr, label, unit = CHILLER_COLOR_METRICS[metric]
+    params: dict = {"cap": 3000}
+    cond = []
+    if districts:
+        cond.append(district_condition(districts, params, "c.geom"))
+    elif polygon:
+        cond.append(f"ST_Intersects(c.geom, {_build_search_geom_expr(polygon, None, params)})")
+    elif scope != "berlin" and bbox:
+        try:
+            min_lon, min_lat, max_lon, max_lat = (float(v) for v in bbox.split(","))
+            params.update({"min_lon": min_lon, "min_lat": min_lat, "max_lon": max_lon, "max_lat": max_lat})
+            cond.append("c.geom && ST_Transform(ST_MakeEnvelope(:min_lon, :min_lat, :max_lon, :max_lat, 4326), 25833)")
+        except ValueError:
+            pass
+    where = "WHERE " + " AND ".join(cond) if cond else ""
+    total = db.execute(text(f'SELECT count(*) AS n FROM core_bldg."Chillers" c {where}'), params).one().n
+    rows = db.execute(text(f"""
+        SELECT c.objectid, c.class, {expr} AS v, r.placement,
+               ST_AsGeoJSON(COALESCE(r.geom, ST_Force3D(ST_Transform(c.geom, 4326))), 7) AS geom
+        FROM core_bldg."Chillers" c LEFT JOIN core_bldg.chiller_3d r USING (objectid)
+        {where} ORDER BY c.capacity_kw DESC NULLS LAST LIMIT :cap"""), params).all()
+    categorical = metric == "chiller_class"
+    val = (lambda r: CHILLER_CLASS_LABEL.get(r.v, r.v)) if categorical else \
+        (lambda r: round(float(r.v), 1) if r.v is not None else None)
+    features = [{"type": "Feature", "geometry": json.loads(r.geom),
+                 "properties": {"objectid": r.objectid, "class": r.__getattribute__("class"), "value": val(r),
+                                "placement": r.placement}} for r in rows]
+    notes = [f"{len(rows)} von {total} Anlagen eingefärbt" + (" (größte nach Leistung)" if total > len(rows) else "") + ".",
+             CHILLER_CAPACITY_NOTE]
+    if metric in ("capacity_kw", "fans"):
+        notes.append("Anlagen ohne erkannten Lüfter haben 0 kW: dort fehlt die Leistungsschätzung.")
+    if categorical:
+        counts: dict = {}
+        for f in features:
+            counts[f["properties"]["value"]] = counts.get(f["properties"]["value"], 0) + 1
+        out = [{"chiller_class": k, "chiller_count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])]
+        fr = frame("aggregate", [field("chiller_class", "nominal", "Art der Anlage"),
+                                 field("chiller_count", "quantitative", "Anlagen", "Anlagen")],
+                   out, ["chillers"], total=len(out), query={"metric": metric, "districts": districts, "scope": scope},
+                   notes=notes)
+    else:
+        fr = frame("features", [field("objectid", "id", "Objekt-ID"), field("class", "nominal", "Klasse"),
+                                field("value", "quantitative", label, unit or None)],
+                   [{"objectid": f["properties"]["objectid"], "class": CHILLER_CLASS_LABEL.get(f["properties"]["class"],
+                     f["properties"]["class"]), "value": f["properties"]["value"]} for f in features],
+                   ["chillers"], ids=[str(f["properties"]["objectid"]) for f in features], total=total,
+                   query={"metric": metric, "districts": districts, "scope": scope}, notes=notes)
+    return {"layer": "chillers",
+            "geojson": {"type": "FeatureCollection", "features": features, "color_by": {"label": label, "unit": unit}},
+            "frame": fr,
+            "summary_for_llm": {"total_matches": total, "returned": len(features), "truncated": total > len(features),
+                                "metric": label, "notes": notes}}
 
 
 def _search_area(db: Session, params: dict, bbox, polygon, districts, scope, address=None, place=None):
@@ -2143,6 +2294,8 @@ def _execute(name: str, tool_input: dict, db: Session, bbox: str | None, polygon
         return line_density(db, bbox, polygon, **tool_input)
     if name == "aggregate_chillers":
         return aggregate_chillers(db, bbox, polygon, **tool_input)
+    if name == "color_chillers":
+        return color_chillers(db, bbox, polygon, **tool_input)
     if name == "street_trees_scenario":
         return street_trees_scenario(db, bbox, polygon, **tool_input)
     if name == "indoor_overheating":

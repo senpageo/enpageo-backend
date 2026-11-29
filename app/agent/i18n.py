@@ -226,6 +226,27 @@ EXACT = {
         "Object detection in aerial images (KIT); cooling capacity per unit via regression and Monte Carlo simulation (Barth et al. 2023)",
     "Aus Luftbildern erkannt.": "Detected from aerial images.",
     "luftgekühlt": "air-cooled",
+    "Baudenkmal": "listed building",
+    "Teil einer Gesamtanlage": "part of a listed complex",
+    "Teil eines Ensembles": "part of an ensemble",
+    "in einem Gartendenkmal": "in a listed garden",
+    "Bodendenkmal": "archaeological monument",
+    "nicht in der Denkmalkarte": "not in the heritage map",
+    "Denkmalschutz": "Heritage protection",
+    "Art der Anlage": "Kind of unit",
+    "Anlagen": "units",
+    "Grundfläche der Anlage": "Footprint of the unit",
+    "Zahl der erkannten Lüfter": "Number of detected fans",
+    "Flurstück": "Parcel",
+    "Fläche": "Area",
+    "Nutzung (Bodenrichtwertzone)": "Use (land value zone)",
+    "Bodenrichtwert 2023": "Land value 2023",
+    "Flurstücksgrenzen ohne Eigentümerangaben.": "Parcel boundaries without owner information.",
+    "beheizte Fläche": "Heated area",
+    "Bruttogrundfläche": "Gross floor area",
+    "Baujahr": "Year built",
+    "Geschosse": "Storeys",
+    "Anlagen ohne erkannten Lüfter haben 0 kW: dort fehlt die Leistungsschätzung.": "Units without a detected fan have 0 kW: there is no capacity estimate.",
     "luftgekühlt (klein)": "air-cooled (small)",
     "Hybridkühler (vermutet)": "hybrid (assumed)",
     "Kühlturm": "cooling tower",
@@ -429,7 +450,7 @@ def tr(s):
 
 
 # row fields that hold German category values (not names, numbers or ids)
-_VALUE_FIELDS = {"class", "chiller_class", "usage_type", "usage_zone_type", "construction_period", "month_label", "process_heat", "plot_owner", "climate", "scenario"}
+_VALUE_FIELDS = {"class", "chiller_class", "monument", "usage_type", "usage_zone_type", "construction_period", "month_label", "process_heat", "plot_owner", "climate", "scenario"}
 
 
 def localize(fr: dict | None, lang: str | None) -> dict | None:
@@ -463,7 +484,7 @@ VIEW_EXACT = {
     "zu viele Zeitreihen -> Tabelle": "too many time series -> table",
     "Zeitachse -> Liniendiagramm": "time axis -> line chart",
     "zwei Gruppierungsebenen -> Sunburst": "two grouping levels -> sunburst",
-    "ein einzelner Wert -> Kennzahl": "a single value -> key figure",
+    "ein einzelner Wert -> Kennzahl, dazu Tabelle": "a single value -> key figure, plus table",
     "viele Gruppen -> Tabelle": "many groups -> table",
     "Vergleich weniger Gruppen -> Balkendiagramm": "comparison of a few groups -> bar chart",
     "fester Modus: Karte + Tabelle": "fixed mode: map + table",

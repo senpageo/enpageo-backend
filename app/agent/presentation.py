@@ -70,8 +70,8 @@ def choose_rule(fr: dict) -> dict:
         return {**view, "type": "sunburst", "companions": ["table"], "hierarchy": fr["hierarchy"], "value": value["name"],
                 "title": _title(value, groups), "rationale": "zwei Gruppierungsebenen -> Sunburst"}
     if s["row_count"] == 1:
-        return {**view, "type": "kpi", "companions": [], "value": value["name"], "title": _title(value, groups),
-                "rationale": "ein einzelner Wert -> Kennzahl"}
+        return {**view, "type": "kpi", "companions": ["table"], "value": value["name"], "title": _title(value, groups),
+                "rationale": "ein einzelner Wert -> Kennzahl, dazu Tabelle"}
     if s["row_count"] > MAX_BAR_CATEGORIES:
         return {**view, "type": "table", "companions": [], "title": _title(value, groups), "rationale": "viele Gruppen -> Tabelle"}
     return {**view, "type": "bar", "companions": ["table"], "x": groups[0]["name"], "y": value["name"], "title": _title(value, groups),

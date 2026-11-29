@@ -35,6 +35,7 @@ Standardszenario (mittlerer Klimawandel, 2030, Sollwert nach Gebäudefunktion, a
 keine Nachtlüftung). Nenne in der Antwort immer, welches Szenario gerechnet wurde.
 Du kannst außerdem Straßen- und Anlagenbäume (Berlin Baumbestand) nach Art, Kronendurchmesser, Höhe, \
 Bezirk oder Herkunft (Straße/Anlage) filtern (find_trees).
+Flurstücke (Grenzen, Nummer, Fläche, Bodenrichtwert, keine Eigentümer) zeigst du nur, wenn danach gefragt wird (find_parcels).
 Außerdem kannst du Dach-Kälteanlagen (Klimaanlagen-Kondensatoren, Kühltürme — per Luftbildauswertung \
 erkannt) nach Klasse, Kälteleistung (KIT-Schätzung je Anlage: genau, mindestens, höchstens), Zahl der erkannten Lüfter \
 oder Grundfläche filtern und nach Leistung auf- oder absteigend sortiert zeigen (find_chillers). Anlagen mit 0 kW gibt \

@@ -323,6 +323,7 @@ def _building_extras(db: Session, uuid: str) -> dict:
                    ce.electricity_kwh_min, ce.electricity_kwh_mean, ce.electricity_kwh_max,
                    ce.vlh_min, ce.vlh_mean, ce.vlh_max, ce.capacity_w_per_m2_bgf, ce.check_flags,
                    nc.length_m AS connection_length_m, nc.street_name AS connection_street,
+                   bm.types AS monument_types, bm.obj_nrs AS monument_nrs, bm.links AS monument_links,
                    (SELECT count(*) FROM core_bldg.chiller_assignment a
                      WHERE a.host_uuid = x.uuid AND a.supplied_uuid IS DISTINCT FROM x.uuid) AS units_supplying_elsewhere
             FROM (SELECT :uuid AS uuid) x
@@ -332,6 +333,7 @@ def _building_extras(db: Session, uuid: str) -> dict:
             LEFT JOIN core_bldg.data_center_building dcb ON dcb.uuid = x.uuid
             LEFT JOIN core_bldg.cooling_estimate_building ce ON ce.uuid = x.uuid
             LEFT JOIN core_bldg.network_connection nc ON nc.uuid = x.uuid
+            LEFT JOIN core_bldg.building_monument bm ON bm.uuid = x.uuid
             """
         ),
         {"uuid": uuid},
@@ -351,6 +353,10 @@ def _building_extras(db: Session, uuid: str) -> dict:
         "chiller_units_supplying_elsewhere": r.units_supplying_elsewhere,
         "connection_length_m": num(r.connection_length_m),
         "connection_street": r.connection_street,
+        # Denkmalkarte Berlin (tools/denkmal/load_denkmale.py): Gebäude zu >= 50 % in einer Denkmalfläche
+        "monument_types": r.monument_types,
+        "monument_nrs": r.monument_nrs,
+        "monument_link": (r.monument_links or "").split(" ")[0] or None,
         "plot_owner": r.owner_class,
         "plot_owner_detail": r.vermoegensstelle,
         "pv_potential_kwp": num(r.potential_kwp),
@@ -775,6 +781,43 @@ def list_trees(
                 },
             }
             for row in rows
+        ],
+    }
+
+
+MAX_PARCELS_PER_REQUEST = 4000
+
+
+@app.get("/api/parcels")
+def list_parcels(
+    bbox: str = Query(..., description="min_lon,min_lat,max_lon,max_lat in WGS84"),
+    db: Session = Depends(get_db),
+):
+    """Flurstücksgrenzen im Ausschnitt (emc.plot), nur Kennzeichen und Fläche -- keine Eigentümerangaben."""
+    try:
+        min_lon, min_lat, max_lon, max_lat = (float(v) for v in bbox.split(","))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="bbox must be 'min_lon,min_lat,max_lon,max_lat'")
+    rows = db.execute(
+        text(
+            """
+            SELECT fsko, gmk, fln, zae, round(ST_Area(geom)) AS area_m2,
+                   ST_AsGeoJSON(ST_Transform(ST_SimplifyPreserveTopology(geom, 0.2), 4326), 7) AS geom
+            FROM emc.plot
+            WHERE geom && ST_Transform(ST_MakeEnvelope(:min_lon, :min_lat, :max_lon, :max_lat, 4326), 25833)
+            LIMIT :limit
+            """
+        ),
+        {"min_lon": min_lon, "min_lat": min_lat, "max_lon": max_lon, "max_lat": max_lat, "limit": MAX_PARCELS_PER_REQUEST},
+    ).all()
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            {"type": "Feature", "geometry": json.loads(r.geom),
+             "properties": {"fsko": str(r.fsko), "gmk": r.gmk, "fln": r.fln, "zae": r.zae,
+                            "nen": (int(str(r.fsko)[14:]) or None) if len(str(r.fsko)) > 14 else None,
+                            "area_m2": float(r.area_m2)}}
+            for r in rows
         ],
     }
 

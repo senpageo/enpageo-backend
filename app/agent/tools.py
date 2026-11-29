@@ -193,6 +193,7 @@ KWW_JOINS = f"""
         LEFT JOIN core_bldg.kww_process_heat kph ON kph.function_label = kg.process_heat_function
         LEFT JOIN core_bldg.kww_heat_demand_building kh ON kh.uuid = b.uuid AND kh.scenario = '{KWW_SCENARIO}'
         LEFT JOIN core_bldg.building_ownership own ON own.uuid = b.uuid
+        LEFT JOIN core_bldg.building_monument bm ON bm.uuid = b.uuid
         LEFT JOIN core_bldg.pv_potential_building pvp ON pvp.uuid = b.uuid
         LEFT JOIN core_bldg.pv_installed_building pvi ON pvi.uuid = b.uuid
         LEFT JOIN core_bldg.data_center_building dcb ON dcb.uuid = b.uuid
@@ -604,6 +605,18 @@ FIND_CHILLERS_SCHEMA = {
     "required": [],
 }
 
+FIND_PARCELS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "districts": {"type": "array", "items": {"type": "string"}, "description": "Restrict to these Berlin districts (partial names)"},
+        "buffer_distance_m": {"type": "number", "description": "Only for a drawn point/line with a distance in the question: buffer in m"},
+        "min_area_m2": {"type": "number", "description": "Minimum parcel area in m²"},
+        "max_area_m2": {"type": "number", "description": "Maximum parcel area in m²"},
+        "limit": {"type": "integer", "description": f"Max parcels to return, default {DEFAULT_RESULTS}, max 2000"},
+    },
+    "required": [],
+}
+
 TOOLS = [
     {
         "name": "find_buildings",
@@ -646,6 +659,15 @@ TOOLS = [
             "cooling infrastructure."
         ),
         "input_schema": FIND_CHILLERS_SCHEMA,
+    },
+    {
+        "name": "find_parcels",
+        "description": (
+            "Show cadastral parcels (Flurstücke, boundaries and parcel number, area, land value zone) in the search area "
+            "(drawn polygon/point/line, else the visible map, or named districts). Use ONLY when the user asks for "
+            "parcels, Flurstücke, Grundstücksgrenzen or Flurstücksgrenzen. No owner information is available."
+        ),
+        "input_schema": FIND_PARCELS_SCHEMA,
     },
 ]
 
@@ -1299,6 +1321,58 @@ def _execute_find_chillers(
     }
 
 
+def _execute_find_parcels(db: Session, bbox: str | None, polygon: dict | None = None, districts: list[str] | None = None,
+                          buffer_distance_m: float | None = None, min_area_m2: float | None = None,
+                          max_area_m2: float | None = None, limit: int | None = None, scope: str | None = None,
+                          **_) -> dict:
+    limit = min(int(limit or DEFAULT_RESULTS), 2000)
+    conditions, params = [], {"limit": limit}
+    if districts:
+        conditions.append(district_condition(districts, params, "p.geom"))
+    elif polygon:
+        conditions.append(f"ST_Intersects(p.geom, {_build_search_geom_expr(polygon, buffer_distance_m, params)})")
+    elif bbox:
+        try:
+            min_lon, min_lat, max_lon, max_lat = (float(v) for v in bbox.split(","))
+            conditions.append("p.geom && ST_Transform(ST_MakeEnvelope(:min_lon, :min_lat, :max_lon, :max_lat, 4326), 25833)")
+            params.update({"min_lon": min_lon, "min_lat": min_lat, "max_lon": max_lon, "max_lat": max_lat})
+        except ValueError:
+            pass
+    if min_area_m2 is not None:
+        conditions.append("ST_Area(p.geom) >= :min_area")
+        params["min_area"] = min_area_m2
+    if max_area_m2 is not None:
+        conditions.append("ST_Area(p.geom) <= :max_area")
+        params["max_area"] = max_area_m2
+    where = "WHERE " + " AND ".join(conditions) if conditions else ""
+    total = db.execute(text(f"SELECT count(*) AS n FROM emc.plot p {where}"), params).one().n
+    rows = db.execute(text(f"""
+        SELECT p.fsko, p.gmk, p.fln, p.zae, round(ST_Area(p.geom)) AS area_m2,
+               p.plot_primary_usage_2023 AS usage, p.plot_price_2023 AS price,
+               ST_AsGeoJSON(ST_Transform(ST_SimplifyPreserveTopology(p.geom, 0.2), 4326), 7) AS geom
+        FROM emc.plot p {where}
+        ORDER BY ST_Area(p.geom) DESC LIMIT :limit"""), params).all()
+    # Flurstückskennzeichen: Land(2) Gemarkung(4) Flur(3) Zähler(5) [Nenner(4)]
+    nen = lambda r: int(str(r.fsko)[14:]) if len(str(r.fsko)) > 14 and int(str(r.fsko)[14:]) else None  # noqa: E731
+    label = lambda r: f"Gemarkung {r.gmk:04d}, Flur {r.fln}, Flurstück {r.zae}" + (f"/{nen(r)}" if nen(r) else "")  # noqa: E731
+    features = [{"type": "Feature", "geometry": json.loads(r.geom),
+                 "properties": {"fsko": str(r.fsko), "gmk": r.gmk, "fln": r.fln, "zae": r.zae, "nen": nen(r),
+                                "area_m2": float(r.area_m2)}} for r in rows]
+    fr = frame("features",
+               [field("parcel", "nominal", "Flurstück"), field("area_m2", "quantitative", "Fläche", "m²"),
+                field("usage", "nominal", "Nutzung (Bodenrichtwertzone)"),
+                field("price", "quantitative", "Bodenrichtwert 2023", "€/m²")],
+               [{"parcel": label(r), "area_m2": float(r.area_m2), "usage": r.usage,
+                 "price": float(r.price) if r.price is not None else None} for r in rows],
+               ["parcels"] + (["districts"] if districts else []),
+               ids=[str(r.fsko) for r in rows], total=total,
+               query={"districts": districts, "min_area_m2": min_area_m2, "max_area_m2": max_area_m2},
+               notes=["Flurstücksgrenzen ohne Eigentümerangaben."])
+    return {"layer": "parcels", "geojson": {"type": "FeatureCollection", "features": features}, "frame": fr,
+            "summary_for_llm": {"total_matches": total, "returned": len(features), "truncated": total > len(features),
+                                "search_area_m2": _buffered_search_area_m2(db, polygon, buffer_distance_m) if polygon else None}}
+
+
 def execute_tool(name: str, tool_input: dict, db: Session, bbox: str | None, polygon: dict | None = None) -> dict:
     if name == "find_buildings":
         return _execute_find_buildings(db, bbox, polygon, **tool_input)
@@ -1306,6 +1380,8 @@ def execute_tool(name: str, tool_input: dict, db: Session, bbox: str | None, pol
         return _execute_find_trees(db, bbox, polygon, **tool_input)
     if name == "find_chillers":
         return _execute_find_chillers(db, bbox, polygon, **tool_input)
+    if name == "find_parcels":
+        return _execute_find_parcels(db, bbox, polygon, **tool_input)
     from . import analysis  # imported here: analysis reuses helpers from this module
 
     result = analysis.execute(name, tool_input, db, bbox, polygon)
