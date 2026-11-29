@@ -79,9 +79,9 @@ def choose_rule(fr: dict) -> dict:
 
 
 def choose_map_table(fr: dict) -> dict:
-    """Fixed comparison condition of the benchmark: always map + table, whatever the question (the classic
-    cadastre answer). Objects with a location are shown on the map with the table beside it; results without
-    geometry (aggregates over districts, usage types ...) can only be a table."""
+    """Fixed comparison condition of the benchmark and the user study: always map + table, whatever the question
+    (the classic cadastre answer). The table is always shown in the answer panel; the map shows the hits, or the
+    districts / area asked about (fixed_map_layer). No chart, no key figure, no text from the model."""
     s = shape(fr)
     view = {"chooser": "map_table"}
     if s["kind"] == "none":
@@ -89,10 +89,7 @@ def choose_map_table(fr: dict) -> dict:
     if s["total"] == 0 or not fr["rows"]:
         return {**view, "type": "text", "companions": [], "title": "Keine Treffer", "rationale": "leeres Ergebnis"}
     title = f"{s['total']} Treffer" if s["kind"] == "features" else "Ergebnis"
-    if s["has_geometry"]:
-        return {**view, "type": "map", "companions": ["table"], "title": title, "rationale": "fester Modus: Karte + Tabelle"}
-    return {**view, "type": "table", "companions": [], "title": title,
-            "rationale": "fester Modus: Karte + Tabelle, ohne Lage nur Tabelle"}
+    return {**view, "type": "table", "companions": [], "title": title, "rationale": "fester Modus: Karte + Tabelle"}
 
 
 CHOOSERS = {"rule": choose_rule, "map_table": choose_map_table}

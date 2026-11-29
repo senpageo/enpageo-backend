@@ -466,8 +466,19 @@ def run_chat(db: Session, message: str, bbox: str, polygon: dict | None = None, 
     else:
         used = model or OLLAMA_MODEL
         res = _run_chat_ollama(db, message, bbox, polygon, history, lang, chooser, used)
+    if chooser == "map_table":
+        # fixed condition of the user study: the answer is read from table and map only, not from the model's text
+        from .fixed_map import fixed_map_layer
+        if not res.get("geojson"):
+            extra = fixed_map_layer(db, res.get("frame"))
+            if extra:
+                res["layer"], res["geojson"] = extra
+        res["reply"] = ("The answer is shown in the table and on the map." if (lang or "de").lower().startswith("en")
+                        else "Die Antwort steht in der Tabelle und auf der Karte.")
     res["reply"], title = _split_title(res.get("reply") or "")
     res["reply"], res["suggestion"] = _split_suggestion(res["reply"])
+    if chooser == "map_table":
+        res["suggestion"] = None
     view, fr = res.get("view"), res.get("frame") or {}
     if title and isinstance(view, dict) and view.get("type") != "text":
         total = fr.get("total")

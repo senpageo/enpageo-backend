@@ -947,9 +947,15 @@ def answer(req: AnswerRequest, db: Session = Depends(get_db)):
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
     fr = result.get("frame") or result
+    layer, geojson = result.get("layer"), result.get("geojson")
+    if req.chooser == "map_table" and not geojson:
+        from .agent.fixed_map import fixed_map_layer
+        extra = fixed_map_layer(db, fr)
+        if extra:
+            layer, geojson = extra
     return {
         "frame": localize(fr, req.lang),
         "view": localize_view(choose(fr, req.chooser), req.lang),
-        "geojson": result.get("geojson"),
-        "layer": result.get("layer"),
+        "geojson": geojson,
+        "layer": layer,
     }
