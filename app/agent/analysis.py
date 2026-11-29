@@ -1275,7 +1275,7 @@ def color_chillers(db: Session, bbox: str | None, polygon: dict | None = None, *
     where = "WHERE " + " AND ".join(cond) if cond else ""
     total = db.execute(text(f'SELECT count(*) AS n FROM core_bldg."Chillers" c {where}'), params).one().n
     rows = db.execute(text(f"""
-        SELECT c.objectid, c.class, {expr} AS v, r.placement,
+        SELECT c.objectid, c.class, {expr} AS v, r.placement, c.fans, c.capacity_kw, c.capacity_sd_kw, c.shape_area,
                ST_AsGeoJSON(COALESCE(r.geom, ST_Force3D(ST_Transform(c.geom, 4326))), 7) AS geom
         FROM core_bldg."Chillers" c LEFT JOIN core_bldg.chiller_3d r USING (objectid)
         {where} ORDER BY c.capacity_kw DESC NULLS LAST LIMIT :cap"""), params).all()
@@ -1283,8 +1283,10 @@ def color_chillers(db: Session, bbox: str | None, polygon: dict | None = None, *
     val = (lambda r: CHILLER_CLASS_LABEL.get(r.v, r.v)) if categorical else \
         (lambda r: round(float(r.v), 1) if r.v is not None else None)
     features = [{"type": "Feature", "geometry": json.loads(r.geom),
-                 "properties": {"objectid": r.objectid, "class": r.__getattribute__("class"), "value": val(r),
-                                "placement": r.placement}} for r in rows]
+                 # same properties as find_chillers and the map layer, so the info panel shows the full unit
+                 "properties": {"objectid": r.objectid, "class": getattr(r, "class"), "fans": r.fans,
+                                "capacity_kw": r.capacity_kw, "capacity_sd_kw": r.capacity_sd_kw,
+                                "shape_area": r.shape_area, "placement": r.placement, "value": val(r)}} for r in rows]
     notes = [f"{len(rows)} von {total} Anlagen eingefärbt" + (" (größte nach Leistung)" if total > len(rows) else "") + ".",
              CHILLER_CAPACITY_NOTE]
     if metric in ("capacity_kw", "fans"):
