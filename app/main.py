@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 # hardcoded fallback values for the process's whole lifetime instead of the real config.
 load_dotenv()
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from geoalchemy2.functions import ST_X, ST_Y
 from pydantic import BaseModel
@@ -783,6 +783,28 @@ def list_trees(
             for row in rows
         ],
     }
+
+
+class StudyResponse(BaseModel):
+    code: str | None = None
+    payload: dict
+
+
+@app.post("/api/study/responses")
+def store_study_response(req: StudyResponse, x_study_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    """One completed questionnaire of the user study (website /usabilitytest). Only the website's server may write
+    (shared token); answers are anonymous (participant code only). Table: core_study.response."""
+    token = os.getenv("STUDY_API_TOKEN")
+    if not token or x_study_token != token:
+        raise HTTPException(status_code=403, detail="forbidden")
+    if req.code is not None and not re.fullmatch(r"T\d{2}", req.code):
+        raise HTTPException(status_code=400, detail="invalid code")
+    row = db.execute(
+        text("INSERT INTO core_study.response (code, payload) VALUES (:code, CAST(:payload AS jsonb)) RETURNING id"),
+        {"code": req.code, "payload": json.dumps(req.payload, ensure_ascii=False)},
+    ).one()
+    db.commit()
+    return {"ok": True, "id": row.id}
 
 
 MAX_PARCELS_PER_REQUEST = 4000
